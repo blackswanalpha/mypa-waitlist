@@ -6,6 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./admin";
 import { bump, read } from "./counters";
 import { bumpDaily, utcDay } from "./analytics";
+import { internal } from "./_generated/api";
 import { limiter, MAX_EMAIL, MAX_NAME, MAX_PHONE } from "./rateLimits";
 import type { SendEmailOptions } from "@convex-dev/resend";
 import { resend, FROM, REPLY_TO } from "./emails/send";
@@ -396,7 +397,8 @@ async function moveStatus(ctx: MutationCtx, row: Doc<"testers">, to: Status) {
 
 /**
  * ADMIN — approve one tester and email their invite + install guide in the
- * same transaction. One row per call, so a bad address fails alone.
+ * same transaction, then (scheduled) give them early access on the backend.
+ * One row per call, so a bad address fails alone.
  */
 export const approve = mutation({
   args: { id: v.id("testers") },
@@ -415,6 +417,9 @@ export const approve = mutation({
     await moveStatus(ctx, row, "approved");
     await ctx.db.patch(id, { status: "approved", approvedAt: Date.now(), approvedBy: email });
     await sendGuide(ctx, { ...row, status: "approved" }, inviteLink);
+    // The backend's signup gate only admits early-access emails; this is
+    // what lets the approved tester actually create their account.
+    await ctx.scheduler.runAfter(0, internal.backend.approveOnBackend, { email: row.email });
     return { email: row.email, alreadyApproved: false };
   },
 });

@@ -11,6 +11,7 @@
 import type * as admin from "../admin.js";
 import type * as analytics from "../analytics.js";
 import type * as auth from "../auth.js";
+import type * as backend from "../backend.js";
 import type * as campaigns from "../campaigns.js";
 import type * as counters from "../counters.js";
 import type * as crons from "../crons.js";
@@ -36,6 +37,7 @@ declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   analytics: typeof analytics;
   auth: typeof auth;
+  backend: typeof backend;
   campaigns: typeof campaigns;
   counters: typeof counters;
   crons: typeof crons;
