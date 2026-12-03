@@ -16,7 +16,8 @@ import { resend } from "./emails/send";
  * Not erased: the Resend component's `emails` rows (recipient, subject,
  * status) and `content` rows (the rendered bodies, which name the person).
  * @convex-dev/resend 0.2.5 has no per-address delete, only age-based
- * cleanups across all mail, and this app schedules neither.
+ * cleanups across all mail; mailRetention.ts runs those daily, so these rows
+ * are gone at most 30 days after the mail was sent.
  */
 export const handle = httpAction(async (ctx, req) => {
   if (!(await keyMatches(req.headers.get("X-Service-Key")))) {

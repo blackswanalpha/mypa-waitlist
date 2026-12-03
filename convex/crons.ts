@@ -20,4 +20,13 @@ crons.daily(
   { days: 7 },
 );
 
+// Sent mail inside the Resend component, which erasure cannot reach by
+// address: bounded to 30 days (mailRetention.ts).
+crons.daily(
+  "prune old sent mail",
+  { hourUTC: 4, minuteUTC: 5 },
+  internal.mailRetention.prune,
+  {},
+);
+
 export default crons;

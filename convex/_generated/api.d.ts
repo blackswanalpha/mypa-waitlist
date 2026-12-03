@@ -22,6 +22,7 @@ import type * as emails_testerTemplates from "../emails/testerTemplates.js";
 import type * as erase from "../erase.js";
 import type * as evals from "../evals.js";
 import type * as http from "../http.js";
+import type * as mailRetention from "../mailRetention.js";
 import type * as rateLimits from "../rateLimits.js";
 import type * as sync from "../sync.js";
 import type * as testers from "../testers.js";
@@ -49,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   erase: typeof erase;
   evals: typeof evals;
   http: typeof http;
+  mailRetention: typeof mailRetention;
   rateLimits: typeof rateLimits;
   sync: typeof sync;
   testers: typeof testers;
