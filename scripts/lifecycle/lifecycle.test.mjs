@@ -48,6 +48,16 @@ async function jobsAfterRun(email, ms = 20_000) {
 }
 const states = (jobs) => jobs.map((j) => `${j.args[0].attempt ?? 0}:${j.state.kind}`).sort();
 
+/**
+ * Wait until the backend row for `email` has `status`, i.e. the push the
+ * test just caused has landed. Returns on timeout so the caller's own
+ * assertion reports what the backend did instead.
+ */
+async function backendReaches(email, status, ms = 20_000) {
+  const end = Date.now() + ms;
+  while ((await L.dbRows(email)).map((x) => x.status)[0] !== status && Date.now() < end) await L.sleep(500);
+}
+
 // ─── Scenarios: apply ────────────────────────────────────────────────────────
 describe("scenarios: apply", () => {
   test("S01 new signup saves a pending row and forwards it to the backend waitlist", async () => {
@@ -61,34 +71,36 @@ describe("scenarios: apply", () => {
     assert.deepEqual((await L.dbRows(e)).map((x) => x.status), ["waitlist"]);
   });
 
-  test("S02 duplicate pending updates details and is not forwarded again", async () => {
+  test("S02 duplicate pending returns no status, changes nothing and is forwarded again", async () => {
     const e = mail("s02");
     await apply(applyBody(e));
     const r = await apply(applyBody(e, { firstName: "Changed", device: "samsung" }));
     assert.equal(r.json.duplicate, true);
-    assert.equal(r.json.status, "pending");
+    assert.equal("status" in r.json, false, JSON.stringify(r.json));
     const row = await L.testerByEmail(e);
-    assert.equal(row.firstName, "Changed");
-    assert.equal(row.device, "samsung");
-    assert.equal(L.seenFor(e, "/users").length, 1);
+    assert.equal(row.firstName, "Wanja");
+    assert.equal(row.device, "android");
+    assert.equal(L.seenFor(e, "/users").length, 2);
   });
 
-  test("S03 duplicate approved returns status approved", async () => {
+  test("S03 duplicate approved returns no status and changes nothing", async () => {
     const e = mail("s03");
     await applyAndApprove(e);
     const r = await apply(applyBody(e, { firstName: "Other" }));
     assert.equal(r.json.duplicate, true);
-    assert.equal(r.json.status, "approved");
+    assert.equal("status" in r.json, false, JSON.stringify(r.json));
     assert.equal((await L.testerByEmail(e)).firstName, "Wanja", "approved rows are not edited");
   });
 
-  test("S04 duplicate declined returns status declined", async () => {
+  test("S04 duplicate declined returns no status and changes nothing", async () => {
     const e = mail("s04");
     await apply(applyBody(e));
     await L.setStatus((await L.testerByEmail(e))._id, "declined");
-    const r = await apply(applyBody(e));
+    const r = await apply(applyBody(e, { firstName: "Other" }));
     assert.equal(r.json.duplicate, true);
-    assert.equal(r.json.status, "declined");
+    assert.equal("status" in r.json, false, JSON.stringify(r.json));
+    const row = await L.testerByEmail(e);
+    assert.deepEqual([row.firstName, row.status], ["Wanja", "declined"]);
   });
 
   test("S05 a removed row can re-apply, gets a new position and is forwarded again", async () => {
@@ -216,12 +228,12 @@ describe("scenarios: apply", () => {
     assert.deepEqual((await L.dbRows(e)).map((x) => x.status), ["early_access"]);
   });
 
-  test("S20 two concurrent applies for one email make one row and one forward", async () => {
+  test("S20 two concurrent applies for one email make one row and both are forwarded", async () => {
     const e = mail("s20");
     const rs = await Promise.all([apply(applyBody(e)), apply(applyBody(e))]);
     assert.equal(rs.filter((r) => r.json.duplicate === false).length, 1);
     assert.equal((await L.adminList()).filter((t) => t.email === e).length, 1);
-    assert.equal(L.seenFor(e, "/users").length, 1);
+    assert.equal(L.seenFor(e, "/users").length, 2);
   });
 
   test("S21 consent + device cookie links the device id to the tester", async () => {
@@ -256,11 +268,14 @@ describe("scenarios: admin transitions", () => {
     assert.deepEqual((await L.dbRows(e)).map((x) => x.status), ["early_access"]);
   });
 
-  test("S25 approving twice is a no-op that schedules nothing new", async () => {
+  test("S25 approving an approved row pushes it to the backend again (the repair)", async () => {
     const e = mail("s25");
     const row = await applyAndApprove(e);
+    assert.equal(L.seenFor(e, "/approve").length, 1);
     assert.equal((await L.approve(row._id)).alreadyApproved, true);
-    assert.equal((await L.scheduledFor(e)).length, 1);
+    await L.settle(e);
+    assert.deepEqual(states(await L.scheduledFor(e)), ["0:success", "0:success"]);
+    assert.equal(L.seenFor(e, "/approve").length, 2);
   });
 
   test("S26 approve without an invite link is refused and leaves the row pending", async () => {
@@ -290,6 +305,7 @@ describe("scenarios: admin transitions", () => {
     const e = mail("s28");
     const row = await applyAndApprove(e);
     await L.setStatus(row._id, "declined");
+    await backendReaches(e, "waitlist");
     const r = await L.login(GATE_ON, e);
     assert.equal(
       r.ok,
@@ -403,7 +419,6 @@ describe("scenarios: backend faults during forward and approve", () => {
   for (const [id, mode, label] of [
     ["S43", { kind: "down" }, "down"],
     ["S44", { kind: "status", status: 502 }, "502"],
-    ["S45", { kind: "status", status: 401 }, "401"],
   ]) {
     test(`${id} backend ${label} at approve: the push fails and a 1-minute retry is queued`, async () => {
       const e = mail(id.toLowerCase());
@@ -420,6 +435,20 @@ describe("scenarios: backend faults during forward and approve", () => {
     });
   }
 
+  test("S45 backend 401 at approve: the push fails, is not retried, and the row records the failure", async () => {
+    const e = mail("s45");
+    await apply(applyBody(e));
+    const jobs = await withMode({ kind: "status", status: 401 }, async () => {
+      await L.approve((await L.testerByEmail(e))._id);
+      return jobsAfterRun(e);
+    });
+    const row = await L.testerByEmail(e);
+    assert.equal(row.status, "approved");
+    assert.deepEqual(states(jobs), ["0:failed"]);
+    assert.equal(row.backendFailure?.op, "approve", JSON.stringify(row));
+    assert.match(row.backendFailure.error, /401/);
+  });
+
   test("S46 backend answers invalid: the push fails without a retry", async () => {
     const e = mail("s46");
     await apply(applyBody(e));
@@ -433,21 +462,18 @@ describe("scenarios: backend faults during forward and approve", () => {
     assert.deepEqual(states(jobs), ["0:failed"]);
   });
 
-  test("S47 attempt 4 failing queues the last retry 12 hours out", async () => {
+  test("S47 approveOnBackend for a missing row makes no backend call", async () => {
     const e = mail("s47");
-    await withMode({ kind: "down" }, async () => {
-      await assert.rejects(L.approveOnBackend(e, 4), /retrying in 720 min/);
-    });
-    const jobs = await L.scheduledFor(e);
-    assert.equal(jobs.length, 1);
-    assert.equal(jobs[0].args[0].attempt, 5);
+    await withMode({ kind: "down" }, () => L.approveOnBackend(e, 4));
+    assert.equal(L.seenFor(e, "/approve").length, 0);
+    assert.equal((await L.scheduledFor(e)).length, 0);
   });
 
-  test("S48 attempt 5 failing gives up and queues nothing", async () => {
+  test("S48 approveOnBackend for a row that is not approved makes no backend call", async () => {
     const e = mail("s48");
-    await withMode({ kind: "down" }, async () => {
-      await assert.rejects(L.approveOnBackend(e, 5), /gave up/);
-    });
+    await apply(applyBody(e));
+    await withMode({ kind: "down" }, () => L.approveOnBackend(e, 5));
+    assert.equal(L.seenFor(e, "/approve").length, 0);
     assert.equal((await L.scheduledFor(e)).length, 0);
   });
 
@@ -455,11 +481,15 @@ describe("scenarios: backend faults during forward and approve", () => {
     const e = mail("s49");
     await apply(applyBody(e));
     await withMode({ kind: "down" }, async () => {
+      await L.approve((await L.testerByEmail(e))._id);
+      // Let the first push fail while the backend is down, so it cannot land afterwards and clear the failure.
+      const end = Date.now() + 20_000;
+      while (!states(await L.scheduledFor(e)).includes("0:failed") && Date.now() < end) await L.sleep(500);
       await assert.rejects(L.approveOnBackend(e, 5), /gave up/);
     });
+    // The admin list is what the Testers tab renders (components/admin/testers-tab.tsx).
     const row = await L.testerByEmail(e);
-    const keys = Object.keys(row).filter((k) => /backend|sync|push/i.test(k));
-    assert.ok(keys.length > 0, `admin row has no backend state: ${Object.keys(row).join(",")}`);
+    assert.equal(row.backendFailure?.op, "approve", `admin row has no backend state: ${JSON.stringify(row)}`);
   });
 
   test("S50 a slow backend at approve still lands early access once it answers", async () => {
@@ -487,6 +517,7 @@ describe("experiments", () => {
     const back = await apply(applyBody(e));
     assert.equal(back.status, 200);
     const admin = await L.approve((await L.testerByEmail(e))._id);
+    await backendReaches(e, "early_access");
     const again = await L.login(GATE_ON, e);
     assert.ok(
       again.ok,
@@ -538,16 +569,17 @@ describe("experiments", () => {
     assert.equal(rows.length, 0, `resurrected by the retry: ${JSON.stringify(rows)}`);
   });
 
-  test("X6 H2 repair: setStatus(pending) then approve re-admits a deleted person behind the gate", async () => {
+  test("X6 H2: account deletion removes the tester row, and re-applying makes a new pending row", async () => {
     const e = mail("x6");
     const row = await applyAndApprove(e);
     const s = await L.login(GATE_ON, e);
     assert.ok((await L.deleteAccount(GATE_ON, s.access)).ok);
-    await L.setStatus(row._id, "pending");
-    assert.equal((await L.approve(row._id)).alreadyApproved, false);
-    await L.settle(e);
-    const again = await L.login(GATE_ON, e);
-    assert.ok(again.ok && again.isNew, JSON.stringify(again));
+    assert.equal(await L.testerByEmail(e), null, "the erased tester row still exists");
+    const back = await apply(applyBody(e));
+    assert.equal(back.json.duplicate, false, JSON.stringify(back.json));
+    const now = await L.testerByEmail(e);
+    assert.equal(now.status, "pending");
+    assert.notEqual(now._id, row._id);
   });
 
   test("X5 H1: deleting the account erases the person from the waitlist deployment", async () => {
