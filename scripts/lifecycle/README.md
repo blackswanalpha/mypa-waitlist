@@ -29,6 +29,20 @@ echo '{"email":"admin@w3.example.test"}' > /tmp/admin.jsonl
 node --test --test-concurrency=1 --test-reporter=spec scripts/lifecycle/lifecycle.test.mjs
 ```
 
+`fixes.test.mjs` checks the waitlist half of the fixes (erase hook C1, revoke
+C2, push guards) on the same stack. For a backend checkout without C1/C2, run
+the backends on 20343/20344 and put `backend-shim.mjs` in front of them on
+20333/20334. It emulates C1 (after a 200 `DELETE /auth/v1/account` it calls
+the erase hook) and C2 (it answers `/waitlist-sync/revoke` in SQL). It is an
+emulation, not the backend's code:
+
+```bash
+./scripts/lifecycle/backend.sh <backend checkout> 20343 true mypa_wl_w3 &
+./scripts/lifecycle/backend.sh <backend checkout> 20344 false mypa_wl_w3 &
+node scripts/lifecycle/backend-shim.mjs 20333:20343 20334:20344 &
+node --test --test-concurrency=1 scripts/lifecycle/lifecycle.test.mjs scripts/lifecycle/fixes.test.mjs
+```
+
 Addresses are `@w3.example.com`: the backend's `EmailStr` refuses `.test`
 (that refusal is edge case E1). No mail leaves: Convex's Resend calls fail on
 loopback and the backend has no `RESEND_API_KEY`.
