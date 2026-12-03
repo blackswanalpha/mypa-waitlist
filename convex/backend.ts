@@ -33,8 +33,24 @@ export const testerStatus = internalQuery({
 const holds = (op: Op, status: Status | null) => (op === "approve") === (status === "approved");
 
 /**
+ * How the last push for the row ended, for the admin Testers tab: a failure
+ * once a push gave up or was refused, cleared by the next push that lands.
+ */
+export const recordPush = internalMutation({
+  args: { email: v.string(), failure: v.optional(v.object({ op: OP, error: v.string(), at: v.number() })) },
+  handler: async (ctx, { email, failure }) => {
+    const row = await ctx.db
+      .query("testers")
+      .withIndex("by_email", (q) => q.eq("email", email))
+      .first();
+    if (row && (failure || row.backendFailure)) await ctx.db.patch(row._id, { backendFailure: failure });
+  },
+});
+
+/**
  * Give an approved tester early access on the backend, whose signup gate
- * reads that and not the testers table. Scheduled from testers.approve.
+ * reads that and not the testers table. Scheduled from testers.approve
+ * (also on an approved row: that is the repair after a push gave up).
  */
 export const approveOnBackend = internalAction({
   args: { email: v.string(), attempt: v.optional(v.number()) },
@@ -81,15 +97,16 @@ async function push(ctx: ActionCtx, op: Op, email: string, attempt: number): Pro
   if (!res.ok) {
     const why = `HTTP ${res.status} ${(await res.text()).slice(0, 200)}`;
     // Any other 4xx (a wrong key, a refused body) gets the same answer again.
-    if (res.status < 500 && res.status !== 429) return fail(op, email, `${why}; not retried`);
+    if (res.status < 500 && res.status !== 429) return fail(ctx, op, email, `${why}; not retried`);
     return retry(ctx, op, email, attempt, why);
   }
   const { invalid = [] } = (await res.json().catch(() => ({}))) as { invalid?: string[] };
   if (invalid.length > 0) {
     // The backend's address check is stricter than this site's, so a retry
     // would get the same answer.
-    return fail(op, email, "the backend refused the address as invalid");
+    return fail(ctx, op, email, "the backend refused the address as invalid");
   }
+  await ctx.runMutation(internal.backend.recordPush, { email });
   // A status change while this push was in flight may have reached the
   // backend first and been overwritten by it; push what the row says now.
   if (!holds(op, await ctx.runQuery(internal.backend.testerStatus, { email }))) {
@@ -97,14 +114,15 @@ async function push(ctx: ActionCtx, op: Op, email: string, attempt: number): Pro
   }
 }
 
-async function fail(op: Op, email: string, why: string): Promise<never> {
+async function fail(ctx: ActionCtx, op: Op, email: string, why: string): Promise<never> {
+  await ctx.runMutation(internal.backend.recordPush, { email, failure: { op, error: why, at: Date.now() } });
   // Thrown so each failure shows in the Convex logs as a failed function.
   throw new Error(`${op}OnBackend ${email}: ${why}`);
 }
 
 async function retry(ctx: ActionCtx, op: Op, email: string, attempt: number, why: string): Promise<never> {
   const wait = RETRY_MINUTES[attempt];
-  if (wait === undefined) return fail(op, email, `${why}; gave up`);
+  if (wait === undefined) return fail(ctx, op, email, `${why}; gave up`);
   await ctx.scheduler.runAfter(wait * 60_000, ACTION[op], { email, attempt: attempt + 1 });
   throw new Error(`${op}OnBackend ${email}: ${why}; retrying in ${wait} min`);
 }

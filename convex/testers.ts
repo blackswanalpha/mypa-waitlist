@@ -398,7 +398,8 @@ async function moveStatus(ctx: MutationCtx, row: Doc<"testers">, to: Status) {
 /**
  * ADMIN — approve one tester and email their invite + install guide in the
  * same transaction, then (scheduled) give them early access on the backend.
- * One row per call, so a bad address fails alone.
+ * One row per call, so a bad address fails alone. On a row already approved
+ * it only pushes to the backend again: the repair after a push gave up.
  */
 export const approve = mutation({
   args: { id: v.id("testers") },
@@ -406,7 +407,10 @@ export const approve = mutation({
     const { email } = await requireAdmin(ctx);
     const row = await ctx.db.get(id);
     if (!row) throw new ConvexError({ code: "missing", message: "That tester no longer exists." });
-    if (row.status === "approved") return { email: row.email, alreadyApproved: true };
+    if (row.status === "approved") {
+      await ctx.scheduler.runAfter(0, internal.backend.approveOnBackend, { email: row.email });
+      return { email: row.email, alreadyApproved: true };
+    }
     if (row.device === "iphone") {
       throw new ConvexError({
         code: "iphone",
