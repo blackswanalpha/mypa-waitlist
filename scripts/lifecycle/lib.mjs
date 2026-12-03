@@ -55,7 +55,7 @@ export function startProxy() {
         emails = (JSON.parse(body.toString()).entries ?? []).map((e) => e.email);
       } catch {}
       const mode = proxy.mode;
-      proxy.seen.push({ path: req.url, emails, mode: mode.kind, at: Date.now() });
+      proxy.seen.push({ path: req.url, emails, mode: mode.kind, xff: req.headers["x-forwarded-for"], at: Date.now() });
       if (mode.kind === "down") return req.socket.destroy();
       if (mode.kind === "status") {
         res.writeHead(mode.status, { "content-type": "application/json" });
@@ -96,6 +96,21 @@ export async function table(name, component) {
     .split("\n")
     .filter((l) => l.startsWith("{"))
     .map((l) => JSON.parse(l));
+}
+
+/**
+ * Bodies the Resend component holds for one mail id, decoded. The CLI prints
+ * the `content` table's bytes as Bytes("<base64>"), which is not JSON.
+ */
+export async function resendBodies(htmlIds) {
+  const out = await cx("data", "content", "--component", "resend", "--format", "jsonl", "--limit", "10000");
+  const bodies = [];
+  for (const line of out.split("\n")) {
+    const id = /"_id": "([^"]+)"/.exec(line)?.[1];
+    const b64 = /Bytes\("([^"]*)"\)/.exec(line)?.[1];
+    if (id && b64 && htmlIds.includes(id)) bodies.push(Buffer.from(b64, "base64").toString("utf8"));
+  }
+  return bodies;
 }
 
 export const setEnv = (k, v) => cx("env", "set", `${k}=${v}`);

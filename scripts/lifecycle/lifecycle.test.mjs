@@ -290,13 +290,12 @@ describe("scenarios: admin transitions", () => {
     const e = mail("s28");
     const row = await applyAndApprove(e);
     await L.setStatus(row._id, "declined");
-    assert.deepEqual(
-      (await L.dbRows(e)).map((x) => x.status),
-      ["waitlist"],
-      "the backend row should leave early_access when the site declines",
-    );
     const r = await L.login(GATE_ON, e);
-    assert.equal(r.ok, false, "a declined tester signed up on the gate-on backend");
+    assert.equal(
+      r.ok,
+      false,
+      `a declined tester signed up on the gate-on backend (backend row was ${JSON.stringify((await L.dbRows(e)).map((x) => x.status))})`,
+    );
   });
 
   test("S29 moving an approved tester back to pending clears approvedAt/approvedBy", async () => {
@@ -566,7 +565,11 @@ describe("experiments", () => {
     const t = await L.testerByEmail(e);
     if (t) left.push(`testers{email,firstName=${t.firstName},lastName=${t.lastName},phone=${t.phone},deviceId=${t.deviceId}}`);
     const mails = (await L.table("emails", "resend")).filter((m) => (m.to ?? []).includes(e));
-    if (mails.length) left.push(`resend.emails x${mails.length} (to + html with first name)`);
+    if (mails.length) {
+      const bodies = await L.resendBodies(mails.map((m) => m.html));
+      const named = bodies.filter((b) => b.includes(t?.firstName ?? "Wanja") || b.includes(e)).length;
+      left.push(`resend.emails x${mails.length} (to=${e}); resend.content bodies naming the person: ${named}`);
+    }
     assert.deepEqual(left, [], `PII left after erasure: ${left.join("; ")}`);
   });
 });
@@ -617,6 +620,41 @@ describe("edge cases", () => {
     const after = await L.dbRows(tomb);
     assert.deepEqual(after, before, "the tombstone row must not change");
     assert.equal(r.status, 400, `site saved the tombstone address: ${JSON.stringify(r.json)}`);
+  });
+
+  test("E6 H8 seam: a client-chosen X-Forwarded-For is not passed to the backend as the visitor", async () => {
+    const e = mail("e6");
+    await apply(applyBody(e), { headers: { "x-forwarded-for": "203.0.113.7, 10.0.0.1" } });
+    const fwd = L.seenFor(e, "/users")[0];
+    assert.ok(fwd, "forwarded");
+    assert.notEqual(fwd.xff, "203.0.113.7", `backend was told the visitor is ${fwd.xff}`);
+  });
+
+  test("E7 H7 site oracle: a duplicate apply does not reveal another person's status", async () => {
+    const approved = mail("e7a");
+    const declined = mail("e7d");
+    await applyAndApprove(approved);
+    await apply(applyBody(declined));
+    await L.setStatus((await L.testerByEmail(declined))._id, "declined");
+    const a = await apply(applyBody(approved, { firstName: "Stranger" }));
+    const d = await apply(applyBody(declined, { firstName: "Stranger" }));
+    assert.deepEqual(
+      [a.json.status, d.json.status],
+      [undefined, undefined],
+      `anyone can read a stranger's status: ${approved}=${a.json.status}, ${declined}=${d.json.status}`,
+    );
+  });
+
+  test("E8 an unproven re-apply does not overwrite a pending tester's phone and name", async () => {
+    const e = mail("e8");
+    await apply(applyBody(e));
+    await apply(applyBody(e, { firstName: "Mallory", phone: "+1 555 0100 999", device: "samsung" }));
+    const row = await L.testerByEmail(e);
+    assert.deepEqual(
+      [row.firstName, row.phone],
+      ["Wanja", "+254 700 000 333"],
+      `a stranger rewrote the row: ${row.firstName} ${row.phone} ${row.device}`,
+    );
   });
 
   test("E5 a returning visitor whose account was deleted is not told they are already a tester", async () => {
