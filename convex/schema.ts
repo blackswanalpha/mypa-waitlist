@@ -292,7 +292,8 @@ export default defineSchema({
   })
     .index("by_campaign_email", ["campaign", "email"])
     .index("by_campaign_sentAt", ["campaign", "sentAt"])
-    .index("by_emailId", ["emailId"]),
+    .index("by_emailId", ["emailId"])
+    .index("by_email", ["email"]),
 
   // Addresses that must never receive a broadcast again: unsubscribed via the
   // footer link / List-Unsubscribe, hard-bounced, or marked as spam.

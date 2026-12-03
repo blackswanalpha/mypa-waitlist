@@ -213,6 +213,21 @@ describe("F-W3-2 the erase hook (C1)", () => {
     assert.deepEqual(await counts(), after);
   });
 
+  test("N13 spine, gate on: sign up, delete the account, re-join, approval again, sign up again", async () => {
+    const e = mail("n13");
+    await approved(e);
+    const first = await L.login(GATE_ON, e);
+    assert.ok(first.ok && first.isNew, JSON.stringify(first));
+    assert.ok((await L.deleteAccount(GATE_ON, first.access)).ok);
+    assert.equal(await L.testerByEmail(e), null, "the account deletion erased the tester row");
+    const back = await apply(applyBody(e));
+    assert.equal(back.json.duplicate, false);
+    assert.deepEqual((await L.dbRows(e)).map((x) => x.status), ["waitlist"], "not admitted before approval");
+    await approved(e);
+    const again = await L.login(GATE_ON, e);
+    assert.ok(again.ok && again.isNew, JSON.stringify(again));
+  });
+
   test("N10 after the erase hook the same address applies as a new applicant", async () => {
     const e = mail("n10");
     const first = await apply(applyBody(e));
