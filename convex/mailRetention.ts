@@ -1,5 +1,6 @@
 import { components } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
+import { v } from "convex/values";
 
 /**
  * How long the Resend component keeps a sent mail: its recipient, subject and
@@ -9,12 +10,14 @@ import { internalMutation } from "./_generated/server";
  */
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** `olderThan` exists so a local run can prove the prune without waiting a month. */
 export const prune = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    await ctx.scheduler.runAfter(0, components.resend.lib.cleanupOldEmails, { olderThan: KEEP_MS });
-    await ctx.scheduler.runAfter(0, components.resend.lib.cleanupAbandonedEmails, {
-      olderThan: KEEP_MS,
-    });
+  args: { olderThan: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const olderThan = args.olderThan ?? KEEP_MS;
+    await ctx.scheduler.runAfter(0, components.resend.lib.cleanupOldEmails, { olderThan });
+    // Every mail older than the bound, delivered or not: a send that never
+    // finalizes (no webhook) still names the person.
+    await ctx.scheduler.runAfter(0, components.resend.lib.cleanupAbandonedEmails, { olderThan });
   },
 });

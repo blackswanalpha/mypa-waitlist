@@ -104,7 +104,8 @@ function MailState({ status, error, sentAt, sends }: { status: string | null; er
             ? "Delayed"
             : status
               ? status[0].toUpperCase() + status.slice(1)
-              : "Queued";
+              : // sentAt with no mail record: the record passed the 30-day retention (convex/mailRetention.ts).
+                "Record cleared";
   return (
     <div className="leading-tight" title={error ?? undefined}>
       <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", failed ? "text-destructive" : status === "delivered" ? "text-brand-ink" : "text-foreground")}>
