@@ -41,13 +41,12 @@ async function revoke(entries) {
   for (const { email } of entries) {
     const h = hashOf(email);
     if (!/^[0-9a-f]{64}$/.test(h)) continue;
-    const moved = await sql(
-      `with m as (update users set status='waitlist' where email_hash='${h}' and status='early_access' returning 1) select count(*) from m`,
+    const n = await sql(
+      `with m as (update users set status='waitlist' where email_hash='${h}' and status='early_access' returning 1),` +
+        ` d as (delete from whitelisted_emails where email_hash='${h}' and status='pending' returning 1)` +
+        ` select (select count(*) from m) + (select count(*) from d)`,
     );
-    const dropped = await sql(
-      `with d as (delete from whitelisted_emails where email_hash='${h}' and status='pending' returning 1) select count(*) from d`,
-    );
-    revoked += Number(moved) + Number(dropped);
+    revoked += Number(n);
   }
   return { revoked, invalid: [] };
 }
