@@ -438,6 +438,12 @@ export const resendGuide = mutation({
   },
 });
 
+/** Take an approved tester's early access back on the backend (scheduled). */
+async function revokeIfApproved(ctx: MutationCtx, row: Doc<"testers">) {
+  if (row.status !== "approved") return;
+  await ctx.scheduler.runAfter(0, internal.backend.revokeOnBackend, { email: row.email });
+}
+
 /** ADMIN — decline, or put back to pending. Neither sends mail. */
 export const setStatus = mutation({
   args: { id: v.id("testers"), status: v.union(v.literal("pending"), v.literal("declined")) },
@@ -447,6 +453,7 @@ export const setStatus = mutation({
     if (!row || row.status === status) return null;
     await moveStatus(ctx, row, status);
     await ctx.db.patch(id, { status, approvedAt: undefined, approvedBy: undefined });
+    await revokeIfApproved(ctx, row);
     return null;
   },
 });
@@ -473,6 +480,7 @@ export const remove = mutation({
     await ctx.db.delete(id);
     await bump(ctx, "testers:total", -1);
     await bump(ctx, `testers:${row.status}`, -1);
+    await revokeIfApproved(ctx, row);
     return null;
   },
 });
