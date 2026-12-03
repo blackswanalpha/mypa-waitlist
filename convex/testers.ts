@@ -160,11 +160,9 @@ export const apply = mutation({
       .withIndex("by_email", (q) => q.eq("email", email))
       .first();
     if (existing) {
-      // A returning visitor may correct their details before they are approved.
-      if (existing.status === "pending") {
-        await ctx.db.patch(existing._id, { device: args.device, firstName, lastName, phone: phone ?? existing.phone });
-      }
-      return { duplicate: true, position: existing.position, slots: s.slots, status: existing.status };
+      // Anyone can send any address, so a duplicate changes nothing and
+      // learns only that the address is on the list: never its status.
+      return { duplicate: true, position: existing.position, slots: s.slots };
     }
 
     if (!s.signupsOpen) {
