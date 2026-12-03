@@ -326,13 +326,14 @@ export function WaitlistForm({
             aria-describedby={errors.agreed ? "waitlist-message" : undefined}
             onCheckedChange={(c) => form.setValue("agreed", c === true, { shouldValidate: form.formState.isSubmitted })}
           />
+          {/* The links' padding makes each a 44px target without moving the text. */}
           <span>
             Email me my tester invite and launch updates. See our{" "}
             <a
               href="https://heymypa.ai/privacy"
               target="_blank"
               rel="noopener noreferrer"
-              className="underline underline-offset-2 hover:text-fern"
+              className="-mx-1 px-1 py-3.5 underline underline-offset-2 hover:text-fern"
             >
               Privacy Policy
             </a>{" "}
@@ -341,7 +342,7 @@ export function WaitlistForm({
               href="https://heymypa.ai/terms"
               target="_blank"
               rel="noopener noreferrer"
-              className="underline underline-offset-2 hover:text-fern"
+              className="-mx-1 px-1 py-3.5 underline underline-offset-2 hover:text-fern"
             >
               Terms
             </a>
