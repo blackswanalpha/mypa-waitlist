@@ -160,12 +160,13 @@ async function forwardToBackend(
 
   // The backend rate-limits by the first X-Forwarded-For entry. Without the
   // visitor's address every signup would share this server's one bucket.
+  // Only the last entry is trusted: the hosting proxy appends the address it
+  // saw, and everything before it came from the client.
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-Service-Key": serviceKey,
   };
-  const visitor =
-    req.headers.get("x-forwarded-for")?.split(",")[0].trim() || req.headers.get("x-real-ip");
+  const visitor = req.headers.get("x-forwarded-for")?.split(",").pop()?.trim();
   if (visitor) headers["X-Forwarded-For"] = visitor;
 
   try {
