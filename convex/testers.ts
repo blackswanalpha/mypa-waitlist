@@ -42,6 +42,25 @@ const DEFAULTS: Settings = { signupsOpen: true, slots: DEFAULT_SLOTS, inviteLink
 
 const capped = (s: string | undefined) => s?.trim().slice(0, MAX_ATTRIBUTION) || undefined;
 
+/**
+ * Domains the product's login (email_validator, check_deliverability off)
+ * refuses as special-use, as the whole domain or its last labels. A tester
+ * spot for one of them could never be used.
+ */
+const SPECIAL_USE = ["arpa", "invalid", "local", "localhost", "onion", "test"];
+
+/** Why the product's login would refuse an address EMAIL_RE accepts, or null. */
+function loginRefuses(email: string): string | null {
+  const [local, domain] = email.split("@");
+  if ([...local.split("."), ...domain.split(".")].some((part) => !part)) {
+    return "That email address has a dot out of place. Check it and try again.";
+  }
+  if (SPECIAL_USE.some((name) => domain === name || domain.endsWith(`.${name}`))) {
+    return "That email address can't receive mail. Use the one you'll sign in to MyPA with.";
+  }
+  return null;
+}
+
 /** 7–15 digits, optionally led by +, with spaces, dashes, dots or brackets between. */
 const PHONE_RE = /^\+?[\d\s().-]{7,}$/;
 
@@ -151,6 +170,8 @@ export const apply = mutation({
     if (email.length > MAX_EMAIL || !EMAIL_RE.test(email)) {
       throw new ConvexError({ code: "invalid", message: "Please enter a valid email address." });
     }
+    const refused = loginRefuses(email);
+    if (refused) throw new ConvexError({ code: "invalid", message: refused });
     if (!args.agreed) {
       throw new ConvexError({ code: "invalid", message: "Tick the box so we can email your invite." });
     }
