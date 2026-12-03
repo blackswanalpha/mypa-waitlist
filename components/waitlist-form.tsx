@@ -326,7 +326,27 @@ export function WaitlistForm({
             aria-describedby={errors.agreed ? "waitlist-message" : undefined}
             onCheckedChange={(c) => form.setValue("agreed", c === true, { shouldValidate: form.formState.isSubmitted })}
           />
-          Email me my tester invite and launch updates.
+          <span>
+            Email me my tester invite and launch updates. See our{" "}
+            <a
+              href="https://heymypa.ai/privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-2 hover:text-fern"
+            >
+              Privacy Policy
+            </a>{" "}
+            and{" "}
+            <a
+              href="https://heymypa.ai/terms"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-2 hover:text-fern"
+            >
+              Terms
+            </a>
+            .
+          </span>
         </label>
         <button
           type="submit"
