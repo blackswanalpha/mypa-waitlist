@@ -104,7 +104,8 @@ function MailState({ status, error, sentAt, sends }: { status: string | null; er
             ? "Delayed"
             : status
               ? status[0].toUpperCase() + status.slice(1)
-              : "Queued";
+              : // sentAt with no mail record: the record passed the 30-day retention (convex/mailRetention.ts).
+                "Record cleared";
   return (
     <div className="leading-tight" title={error ?? undefined}>
       <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", failed ? "text-destructive" : status === "delivered" ? "text-brand-ink" : "text-foreground")}>
@@ -492,16 +493,39 @@ function TestersTable({ overview, filter, setFilter }: { overview: Overview; fil
       {
         id: "status",
         header: "Status",
-        cell: ({ row: { original: r } }) =>
-          r.status === "approved" ? (
-            <StatusPill tone="brand">Approved</StatusPill>
-          ) : r.status === "pending" ? (
-            <StatusPill tone="warn">Pending</StatusPill>
-          ) : (
-            <StatusPill tone="neutral" className="line-through">
-              Declined
-            </StatusPill>
-          ),
+        cell: ({ row: { original: r } }) => (
+          <div className="leading-tight">
+            {r.status === "approved" ? (
+              <StatusPill tone="brand">Approved</StatusPill>
+            ) : r.status === "pending" ? (
+              <StatusPill tone="warn">Pending</StatusPill>
+            ) : (
+              <StatusPill tone="neutral" className="line-through">
+                Declined
+              </StatusPill>
+            )}
+            {r.backendFailure && (
+              // The app's signup gate does not match this row: the push to
+              // the backend gave up or was refused.
+              <p className="mt-1 max-w-[180px] text-[11px] text-destructive" title={r.backendFailure.error}>
+                {r.backendFailure.op === "approve" ? "Can’t sign up in the app yet" : "Can still sign up in the app"}
+                {r.backendFailure.op === "approve" && r.status === "approved" && (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      className="underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                      disabled={busy !== null}
+                      onClick={() => void run(`approve-${r._id}`, () => approve({ id: r._id }), `Sent ${r.email} to the app again.`)}
+                    >
+                      Retry
+                    </button>
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+        ),
       },
       {
         id: "guide",

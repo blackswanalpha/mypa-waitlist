@@ -11,7 +11,9 @@ import { CONSENT_COOKIE, parseConsent } from "@/lib/consent";
  * then forwarded, best effort, to the product backend
  * (POST {BACKEND_URL}/api/v1/waitlist-sync/users with the X-Service-Key shared
  * secret) so it also exists there as a users row with status "waitlist". A
- * backend failure is logged and never costs the visitor their spot.
+ * backend failure is logged and never costs the visitor their spot. The
+ * backend's join is idempotent, so a duplicate is forwarded too: that
+ * repairs a first forward that failed.
  */
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -89,7 +91,7 @@ export async function POST(req: NextRequest) {
     if (v) attribution[k] = v;
   }
 
-  let result: { duplicate: boolean; position: number; slots: number; status: string } | undefined;
+  let result: { duplicate: boolean; position: number; slots: number; status?: string } | undefined;
   const client = new ConvexHttpClient(convexUrl);
   const args = {
     firstName,
@@ -120,12 +122,10 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (!result.duplicate) {
-    await Promise.all([
-      forwardToBackend(req, email, body, attribution),
-      linkDevice(client, req, email),
-    ]);
-  }
+  await Promise.all([
+    forwardToBackend(req, email, body, attribution),
+    result.duplicate ? undefined : linkDevice(client, req, email),
+  ]);
   return NextResponse.json(result);
 }
 
@@ -160,12 +160,13 @@ async function forwardToBackend(
 
   // The backend rate-limits by the first X-Forwarded-For entry. Without the
   // visitor's address every signup would share this server's one bucket.
+  // Only the last entry is trusted: the hosting proxy appends the address it
+  // saw, and everything before it came from the client.
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-Service-Key": serviceKey,
   };
-  const visitor =
-    req.headers.get("x-forwarded-for")?.split(",")[0].trim() || req.headers.get("x-real-ip");
+  const visitor = req.headers.get("x-forwarded-for")?.split(",").pop()?.trim();
   if (visitor) headers["X-Forwarded-For"] = visitor;
 
   try {

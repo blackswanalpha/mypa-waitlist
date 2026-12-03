@@ -42,6 +42,25 @@ const DEFAULTS: Settings = { signupsOpen: true, slots: DEFAULT_SLOTS, inviteLink
 
 const capped = (s: string | undefined) => s?.trim().slice(0, MAX_ATTRIBUTION) || undefined;
 
+/**
+ * Domains the product's login (email_validator, check_deliverability off)
+ * refuses as special-use, as the whole domain or its last labels. A tester
+ * spot for one of them could never be used.
+ */
+const SPECIAL_USE = ["arpa", "invalid", "local", "localhost", "onion", "test"];
+
+/** Why the product's login would refuse an address EMAIL_RE accepts, or null. */
+function loginRefuses(email: string): string | null {
+  const [local, domain] = email.split("@");
+  if ([...local.split("."), ...domain.split(".")].some((part) => !part)) {
+    return "That email address has a dot out of place. Check it and try again.";
+  }
+  if (SPECIAL_USE.some((name) => domain === name || domain.endsWith(`.${name}`))) {
+    return "That email address can't receive mail. Use the one you'll sign in to MyPA with.";
+  }
+  return null;
+}
+
 /** 7–15 digits, optionally led by +, with spaces, dashes, dots or brackets between. */
 const PHONE_RE = /^\+?[\d\s().-]{7,}$/;
 
@@ -151,6 +170,8 @@ export const apply = mutation({
     if (email.length > MAX_EMAIL || !EMAIL_RE.test(email)) {
       throw new ConvexError({ code: "invalid", message: "Please enter a valid email address." });
     }
+    const refused = loginRefuses(email);
+    if (refused) throw new ConvexError({ code: "invalid", message: refused });
     if (!args.agreed) {
       throw new ConvexError({ code: "invalid", message: "Tick the box so we can email your invite." });
     }
@@ -160,11 +181,9 @@ export const apply = mutation({
       .withIndex("by_email", (q) => q.eq("email", email))
       .first();
     if (existing) {
-      // A returning visitor may correct their details before they are approved.
-      if (existing.status === "pending") {
-        await ctx.db.patch(existing._id, { device: args.device, firstName, lastName, phone: phone ?? existing.phone });
-      }
-      return { duplicate: true, position: existing.position, slots: s.slots, status: existing.status };
+      // Anyone can send any address, so a duplicate changes nothing and
+      // learns only that the address is on the list: never its status.
+      return { duplicate: true, position: existing.position, slots: s.slots };
     }
 
     if (!s.signupsOpen) {
@@ -398,7 +417,8 @@ async function moveStatus(ctx: MutationCtx, row: Doc<"testers">, to: Status) {
 /**
  * ADMIN — approve one tester and email their invite + install guide in the
  * same transaction, then (scheduled) give them early access on the backend.
- * One row per call, so a bad address fails alone.
+ * One row per call, so a bad address fails alone. On a row already approved
+ * it only pushes to the backend again: the repair after a push gave up.
  */
 export const approve = mutation({
   args: { id: v.id("testers") },
@@ -406,7 +426,10 @@ export const approve = mutation({
     const { email } = await requireAdmin(ctx);
     const row = await ctx.db.get(id);
     if (!row) throw new ConvexError({ code: "missing", message: "That tester no longer exists." });
-    if (row.status === "approved") return { email: row.email, alreadyApproved: true };
+    if (row.status === "approved") {
+      await ctx.scheduler.runAfter(0, internal.backend.approveOnBackend, { email: row.email });
+      return { email: row.email, alreadyApproved: true };
+    }
     if (row.device === "iphone") {
       throw new ConvexError({
         code: "iphone",
@@ -438,6 +461,12 @@ export const resendGuide = mutation({
   },
 });
 
+/** Take an approved tester's early access back on the backend (scheduled). */
+async function revokeIfApproved(ctx: MutationCtx, row: Doc<"testers">) {
+  if (row.status !== "approved") return;
+  await ctx.scheduler.runAfter(0, internal.backend.revokeOnBackend, { email: row.email });
+}
+
 /** ADMIN — decline, or put back to pending. Neither sends mail. */
 export const setStatus = mutation({
   args: { id: v.id("testers"), status: v.union(v.literal("pending"), v.literal("declined")) },
@@ -447,6 +476,7 @@ export const setStatus = mutation({
     if (!row || row.status === status) return null;
     await moveStatus(ctx, row, status);
     await ctx.db.patch(id, { status, approvedAt: undefined, approvedBy: undefined });
+    await revokeIfApproved(ctx, row);
     return null;
   },
 });
@@ -473,6 +503,7 @@ export const remove = mutation({
     await ctx.db.delete(id);
     await bump(ctx, "testers:total", -1);
     await bump(ctx, `testers:${row.status}`, -1);
+    await revokeIfApproved(ctx, row);
     return null;
   },
 });

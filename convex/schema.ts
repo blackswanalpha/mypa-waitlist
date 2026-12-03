@@ -82,6 +82,15 @@ export default defineSchema({
     landingPath: v.optional(v.string()),
     // The device cookie of the browser that signed up (analytics.linkSignup).
     deviceId: v.optional(v.string()),
+    // Set when a push to the backend's signup gate gave up or was refused
+    // (backend.ts), cleared by the next push that lands.
+    backendFailure: v.optional(
+      v.object({
+        op: v.union(v.literal("approve"), v.literal("revoke")),
+        error: v.string(),
+        at: v.number(),
+      }),
+    ),
   })
     .index("by_email", ["email"])
     .index("by_createdAt", ["createdAt"])
@@ -292,7 +301,8 @@ export default defineSchema({
   })
     .index("by_campaign_email", ["campaign", "email"])
     .index("by_campaign_sentAt", ["campaign", "sentAt"])
-    .index("by_emailId", ["emailId"]),
+    .index("by_emailId", ["emailId"])
+    .index("by_email", ["email"]),
 
   // Addresses that must never receive a broadcast again: unsubscribed via the
   // footer link / List-Unsubscribe, hard-bounced, or marked as spam.

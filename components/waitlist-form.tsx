@@ -61,7 +61,7 @@ const DEVICES: { value: Device; label: string }[] = [
   { value: "iphone", label: "iPhone" },
 ];
 
-type Result = { duplicate: boolean; position: number; slots: number; status: string };
+type Result = { duplicate: boolean; position: number; slots: number };
 
 /**
  * The tester-list form: which phone, then the email field with its button
@@ -128,7 +128,6 @@ export function WaitlistForm({
         duplicate: !!body.duplicate,
         position: body.position ?? 0,
         slots: body.slots ?? 0,
-        status: body.status ?? "pending",
         email: data.email.trim().toLowerCase(),
         firstName: data.firstName.trim(),
         device: data.device,
@@ -327,7 +326,28 @@ export function WaitlistForm({
             aria-describedby={errors.agreed ? "waitlist-message" : undefined}
             onCheckedChange={(c) => form.setValue("agreed", c === true, { shouldValidate: form.formState.isSubmitted })}
           />
-          Email me my tester invite and launch updates.
+          {/* The links' padding makes each a 44px target without moving the text. */}
+          <span>
+            Email me my tester invite and launch updates. See our{" "}
+            <a
+              href="https://heymypa.ai/privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="-mx-1 px-1 py-3.5 underline underline-offset-2 hover:text-fern"
+            >
+              Privacy Policy
+            </a>{" "}
+            and{" "}
+            <a
+              href="https://heymypa.ai/terms"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="-mx-1 px-1 py-3.5 underline underline-offset-2 hover:text-fern"
+            >
+              Terms
+            </a>
+            .
+          </span>
         </label>
         <button
           type="submit"
@@ -367,7 +387,6 @@ function Saved({
   duplicate,
   position,
   slots,
-  status,
   email,
   device,
   firstName,
@@ -376,11 +395,7 @@ function Saved({
   let badge: string;
   let title: string;
   let body: string;
-  if (duplicate && status === "approved") {
-    badge = "Already approved";
-    title = "You’re already a tester.";
-    body = `Your invite and install guide went to ${email}. Check spam if you can’t find it.`;
-  } else if (device === "iphone") {
+  if (device === "iphone") {
     badge = position ? `Place #${position} saved` : "Your place is saved";
     title = "You’re on the list.";
     body = `The test build is Android-only for now. We’ll email ${email} when iOS is ready.`;
