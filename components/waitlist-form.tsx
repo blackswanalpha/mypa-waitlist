@@ -385,7 +385,7 @@ function Saved({
     title = "You’re on the list.";
     body = `The test build is Android-only for now. We’ll email ${email} when iOS is ready.`;
   } else if (tester) {
-    badge = `Spot #${position} of ${slots}`;
+    badge = `Spot #${position}`;
     title = duplicate ? "You’re already on the tester list." : "You’re on the tester list.";
     body = `We approve testers by hand. Watch ${email} for your invite and a picture-by-picture install guide.`;
   } else {

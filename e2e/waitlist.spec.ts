@@ -444,7 +444,7 @@ test.describe("submission", () => {
       await page.locator(`${FORM} button[type=submit]`).click();
       const done = page.locator('[role="status"]');
       await expect(done).toContainText(/on the (tester list|waitlist)/, { timeout: 15_000 });
-      await expect(done).toContainText(/Spot #\d+ of \d+|Place #\d+ saved/);
+      await expect(done).toContainText(/Spot #\d+|Place #\d+ saved/);
       await expect(page.locator(BOT)).toHaveAttribute("data-mood", "done");
       expect(await bleeding(page)).toEqual([]);
     });
